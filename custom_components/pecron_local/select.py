@@ -1,5 +1,6 @@
 # custom_components/pecron_local/select.py
 from __future__ import annotations
+import asyncio
 from dataclasses import dataclass, replace
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
@@ -74,24 +75,43 @@ class PecronSelect(PecronEntity, SelectEntity):
             idx = self.entity_description.options.index(option)
         except ValueError:
             return
-        transport = self.coordinator.active_transport
         values = self.entity_description.values
+        if values is not None:
+            async with self.coordinator.write_lock:
+                await self._async_set_verified_rate(option, values[idx])
+            return
+
+        transport = self.coordinator.active_transport
         if transport is None:
-            if values is not None:
-                raise HomeAssistantError("Pecron transport is unavailable")
             return
         try:
-            await transport.write(
-                self.entity_description.data_point_id,
-                idx if values is None else values[idx],
-                "ENUM" if values is None else "INT",
-            )
-        except TransportError as exc:
-            if values is not None:
-                raise HomeAssistantError(f"Pecron write failed: {exc}") from exc
+            await transport.write(self.entity_description.data_point_id, idx, "ENUM")
+        except TransportError:
+            pass
         await self.coordinator.async_request_refresh()
-        if values is not None and self.current_option != option:
-            raise HomeAssistantError(f"Pecron did not confirm AC charging power {option}")
+
+    async def _async_set_verified_rate(self, option: str, value: int) -> None:
+        transport = self.coordinator.active_transport
+        if transport is None:
+            raise HomeAssistantError("Pecron transport is unavailable")
+
+        write_error = None
+        try:
+            await transport.write(self.entity_description.data_point_id, value, "INT")
+        except TransportError as exc:
+            # A lost reply can occur after the device has already applied the rate.
+            write_error = exc
+
+        for attempt in range(2):
+            if attempt:
+                await asyncio.sleep(1)
+            await self.coordinator.async_refresh()
+            if self.coordinator.last_update_success and self.current_option == option:
+                return
+
+        if write_error is not None:
+            raise HomeAssistantError(f"Pecron write failed: {write_error}") from write_error
+        raise HomeAssistantError(f"Pecron did not confirm AC charging power {option}")
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:

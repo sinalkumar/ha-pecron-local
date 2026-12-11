@@ -150,25 +150,30 @@ class TcpTransport(PecronTransport):
             if len(buf) > 200:
                 raise TransportError("No sync found in stream")
 
-        # Read 2-byte length (handling 0xAA 0x55 byte-stuffing)
-        len_raw = b""
-        while len(len_raw) < 2:
-            b = await self._reader.read(1)
-            if not b:
-                raise TransportError("Connection closed")
-            buf += b
-            if len(buf) >= 2 and buf[-2] == 0xAA and b[0] == 0x55:
-                continue
-            len_raw += b
+        # The length counts decoded bytes. Keep the wire bytes so parse_packet
+        # can remove stuffing exactly once, including across the length boundary.
+        previous = None
 
-        pkt_len = struct.unpack(">H", len_raw)[0]
-        remaining = pkt_len
-        while remaining > 0:
-            chunk = await self._reader.read(min(remaining, 4096))
-            if not chunk:
-                raise TransportError("Connection closed mid-packet")
-            buf += chunk
-            remaining -= len(chunk)
+        async def read_decoded(count: int) -> bytes:
+            nonlocal previous, buf
+            decoded = bytearray()
+            while len(decoded) < count:
+                try:
+                    byte = await self._reader.readexactly(1)
+                except asyncio.IncompleteReadError as exc:
+                    raise TransportError("Connection closed mid-packet") from exc
+                buf += byte
+                if previous == b"\xaa" and byte == b"\x55":
+                    previous = None
+                    continue
+                decoded.extend(byte)
+                previous = byte
+            return bytes(decoded)
+
+        length = int.from_bytes(await read_decoded(2), "big")
+        if length < 5:
+            raise TransportError(f"Invalid packet length: {length}")
+        await read_decoded(length)
 
         return buf
 
@@ -211,8 +216,7 @@ class TcpTransport(PecronTransport):
             all_fields = await self._collect_data_packets()
 
         if not all_fields:
-            _LOGGER.debug("No fields in TCP read from %s (even after retry)", self.host)
-            return {}
+            raise TransportError("No status fields received after retry")
 
         return fields_to_kv(all_fields, controls=self.controls)
 
@@ -265,4 +269,13 @@ class TcpTransport(PecronTransport):
         raw_pkt = b"\xaa\xaa" + struct.pack(">H", length) + bytes([crc]) + inner
         pkt = _byte_stuff(raw_pkt)
         await self._send_raw(pkt)
-        await asyncio.wait_for(self._recv_packet(), timeout=self.timeout)
+        if ctrl_type != "INT":
+            await asyncio.wait_for(self._recv_packet(), timeout=self.timeout)
+            return
+
+        async with asyncio.timeout(self.timeout):
+            while True:
+                response = parse_packet(await self._recv_packet())
+                if response.get("cmd") == 0x7036:
+                    # The select verifies acceptance against a fresh device read.
+                    return

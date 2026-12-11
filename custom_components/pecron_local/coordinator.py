@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import timedelta
 
@@ -29,6 +30,7 @@ class PecronCoordinator(DataUpdateCoordinator[dict]):
         )
         self._transports = [t for t in [tcp, ble] if t is not None]
         self.active_transport: PecronTransport | None = None
+        self.write_lock = asyncio.Lock()
 
     async def _async_update_data(self) -> dict:
         errors: list[str] = []
@@ -42,6 +44,8 @@ class PecronCoordinator(DataUpdateCoordinator[dict]):
                     if not transport.connected:
                         await transport.connect()
                     data = await transport.read()
+                    if not data:
+                        raise TransportError("No device status returned")
                     self.active_transport = transport
                     return data
                 except TransportError as exc:
