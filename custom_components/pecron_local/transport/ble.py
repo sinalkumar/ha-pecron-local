@@ -219,6 +219,9 @@ class BleTransport(PecronTransport):
         ctrl_type = ctrl_type.upper()
         if ctrl_type == "BOOL":
             raw_payload = struct.pack(">H", (data_point_id << 3) | (1 if value else 0))
+        elif ctrl_type == "INT":
+            # TTLV numeric field with zero decimals and a one-byte magnitude.
+            raw_payload = struct.pack(">HBB", (data_point_id << 3) | 2, 0, int(value))
         else:
             raw_payload = struct.pack(">H", (data_point_id << 3) | 2) + bytes([int(value)])
 

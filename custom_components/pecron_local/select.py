@@ -1,10 +1,11 @@
 # custom_components/pecron_local/select.py
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from homeassistant.components.select import SelectEntity, SelectEntityDescription
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import (
@@ -13,6 +14,9 @@ from .const import (
     AC_VOLTAGE_OPTIONS,
     AUTO_OFF_OPTIONS,
     DOMAIN,
+    MODEL_P11Y11,
+    P11Y11_AC_CHARGING_PERCENTAGES,
+    P11Y11_AC_CHARGING_POINT,
     SCREEN_BRIGHTNESS_OPTIONS,
     STANDBY_TIMEOUT_OPTIONS,
 )
@@ -27,6 +31,7 @@ class PecronSelectDescription(SelectEntityDescription):
     key: str
     data_point_id: int
     options: list[str]
+    values: tuple[int, ...] | None = None
 
 
 SELECT_DESCRIPTIONS: list[PecronSelectDescription] = [
@@ -54,6 +59,10 @@ class PecronSelect(PecronEntity, SelectEntity):
         val = _get_field(self.coordinator.data, [(self.entity_description.key,)])
         if val is None:
             return None
+        if self.entity_description.values is not None:
+            if val in self.entity_description.values:
+                return self.options[self.entity_description.values.index(val)]
+            return None
         try:
             idx = int(val)
             return self.entity_description.options[idx]
@@ -66,18 +75,41 @@ class PecronSelect(PecronEntity, SelectEntity):
         except ValueError:
             return
         transport = self.coordinator.active_transport
+        values = self.entity_description.values
         if transport is None:
+            if values is not None:
+                raise HomeAssistantError("Pecron transport is unavailable")
             return
         try:
-            await transport.write(self.entity_description.data_point_id, idx, "ENUM")
-        except TransportError:
-            pass
+            await transport.write(
+                self.entity_description.data_point_id,
+                idx if values is None else values[idx],
+                "ENUM" if values is None else "INT",
+            )
+        except TransportError as exc:
+            if values is not None:
+                raise HomeAssistantError(f"Pecron write failed: {exc}") from exc
         await self.coordinator.async_request_refresh()
+        if values is not None and self.current_option != option:
+            raise HomeAssistantError(f"Pecron did not confirm AC charging power {option}")
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     coordinator: PecronCoordinator = hass.data[DOMAIN][entry.entry_id]
+    descriptions = SELECT_DESCRIPTIONS
+    if entry.data.get("product_key") == MODEL_P11Y11:
+        descriptions = [
+            replace(
+                desc,
+                data_point_id=P11Y11_AC_CHARGING_POINT,
+                options=[f"{power}%" for power in P11Y11_AC_CHARGING_PERCENTAGES.values()],
+                values=tuple(P11Y11_AC_CHARGING_PERCENTAGES),
+            )
+            if desc.key == "ac_charging_power_ios"
+            else desc
+            for desc in descriptions
+        ]
     async_add_entities([
         PecronSelect(coordinator, entry.entry_id, desc)
-        for desc in SELECT_DESCRIPTIONS
+        for desc in descriptions
     ])

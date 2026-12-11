@@ -10,6 +10,8 @@ from .const import (
     CONF_PREFERRED_TRANSPORT,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
+    MODEL_P11Y11,
+    P11Y11_AC_CHARGING_POINT,
     PLATFORMS,
     TRANSPORT_BLE,
     TRANSPORT_TCP,
@@ -26,8 +28,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     poll_interval = entry.data.get(CONF_POLL_INTERVAL, DEFAULT_POLL_INTERVAL)
     preferred = entry.data.get(CONF_PREFERRED_TRANSPORT, TRANSPORT_TCP)
 
-    tcp = TcpTransport(host=host, auth_key_b64=auth_key_b64) if host else None
-    ble = BleTransport(mac=mac, auth_key_b64=auth_key_b64) if mac else None
+    controls = None
+    if entry.data.get("product_key") == MODEL_P11Y11:
+        controls = {
+            "ac_charging_power_ios": {"id": P11Y11_AC_CHARGING_POINT},
+            "legacy_ac_charging_field": {"id": 50},
+        }
+
+    tcp = TcpTransport(host=host, auth_key_b64=auth_key_b64, controls=controls) if host else None
+    ble = BleTransport(mac=mac, auth_key_b64=auth_key_b64, controls=controls) if mac else None
 
     if preferred == TRANSPORT_TCP:
         first, second = tcp, ble

@@ -20,7 +20,14 @@ from homeassistant.const import (
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .const import DOMAIN, SENSOR_FIELDS, DEVICE_STATUS_LABELS, CHARGE_STATUS_LABELS
+from .const import (
+    CHARGE_STATUS_LABELS,
+    DEVICE_STATUS_LABELS,
+    DOMAIN,
+    MODEL_P11Y11,
+    P11Y11_AC_CHARGING_PERCENTAGES,
+    SENSOR_FIELDS,
+)
 from .coordinator import PecronCoordinator
 from .entity import PecronEntity
 
@@ -80,9 +87,10 @@ SENSOR_DESCRIPTIONS: list[PecronSensorDescription] = [
 class PecronSensor(PecronEntity, SensorEntity):
     entity_description: PecronSensorDescription
 
-    def __init__(self, coordinator: PecronCoordinator, entry_id: str, description: PecronSensorDescription) -> None:
+    def __init__(self, coordinator: PecronCoordinator, entry_id: str, description: PecronSensorDescription, product_key: str | None = None) -> None:
         super().__init__(coordinator, entry_id, description.key)
         self.entity_description = description
+        self._product_key = product_key
 
     @property
     def native_value(self) -> object:
@@ -93,12 +101,14 @@ class PecronSensor(PecronEntity, SensorEntity):
             return DEVICE_STATUS_LABELS.get(int(raw), str(raw))
         if self.entity_description.key == "charge_status" and raw is not None:
             return CHARGE_STATUS_LABELS.get(int(raw), str(raw))
+        if self.entity_description.key == "ac_charging_power" and self._product_key == MODEL_P11Y11:
+            return P11Y11_AC_CHARGING_PERCENTAGES.get(raw)
         return raw
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     coordinator: PecronCoordinator = hass.data[DOMAIN][entry.entry_id]
     async_add_entities([
-        PecronSensor(coordinator, entry.entry_id, desc)
+        PecronSensor(coordinator, entry.entry_id, desc, entry.data.get("product_key"))
         for desc in SENSOR_DESCRIPTIONS
     ])

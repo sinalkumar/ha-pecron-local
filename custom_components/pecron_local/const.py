@@ -156,6 +156,10 @@ CHARGE_STATUS_LABELS: dict[int, str] = {
     2: "Balance No Charge", 3: "Balanced Charging", 4: "No Connection",
 }
 
+MODEL_P11Y11 = "p11y11"
+P11Y11_AC_CHARGING_POINT = 89
+P11Y11_AC_CHARGING_PERCENTAGES = {0: 0, 1: 20, 2: 40, 3: 60}
+
 AC_CHARGING_POWER_OPTIONS: list[str] = [
     "0%", "10%", "20%", "30%", "40%", "50%", "60%", "70%", "80%", "90%", "100%"
 ]
